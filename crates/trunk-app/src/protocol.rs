@@ -723,6 +723,13 @@ pub enum Command {
     TuneGain(crate::tune::TuneRequest),
     /// Stop tuning: the radio goes back as it was.
     TuneStop,
+    /// Stop recording system `system` (a trunked or conventional system's short name), the others
+    /// recording on: its switch (`enabled`) turned off and, while recording, its calls ended and
+    /// its channels closed at once (no restart). Its radios stay open.
+    StopSystem { system: String },
+    /// Record system `system` again: its switch turned on and, while recording, started at once
+    /// when it's part of this recording (else at the next Start: the restart banner says so).
+    StartSystem { system: String },
     /// Release the run's source `source` while recording: its radio is closed (to swap or look at
     /// it) and the other sources record on. Not saved: Stop or the next Start takes it back.
     ReleaseRadio { source: usize },

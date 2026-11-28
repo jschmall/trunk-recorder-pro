@@ -148,6 +148,16 @@ export class TrunkClient {
     this.send({ type: "stop" });
   }
 
+  /** Stop recording one system (its short name), the others recording on: its switch (`enabled`) turned off. Its radios stay open. */
+  stopSystem(system) {
+    this.send({ type: "stopSystem", system });
+  }
+
+  /** Record a system again: its switch turned on (started at once while recording, when it's part of the recording). */
+  startSystem(system) {
+    this.send({ type: "startSystem", system });
+  }
+
   /** While recording: close radio `source` (status.sources[].index) to swap or look at it, the others recording on. Not saved. */
   releaseRadio(source) {
     this.send({ type: "releaseRadio", source });

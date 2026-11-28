@@ -30,7 +30,7 @@ anywhere a source covers, including alongside a trunked system. Analog channels 
 | `name` | | `""` | string | What people call it ("County Fire"), for display |
 | `id` | | given | integer | The system's number, as a [trunked system's](systems.md#keys-for-every-trunked-system): given when the config is read, the same through renames, never reused. Leave it to the recorder |
 | `fcc` | | `{}` | object | Optional: who is licensed on each channel's frequency (they can be different licensees'). See [FCC licenses](systems.md#fcc-licenses) |
-| `enabled` | | `true` | bool | `false` keeps it without recording any of its channels |
+| `enabled` | | `true` | bool | `false` keeps it without recording any of its channels. Switched while recording, it stops or starts at once and the other systems keep recording ([Stopping one system](../guides/dashboard.md#stopping-one-system)) |
 | `squelchDb` | | `8` | number | How far above the measured noise floor a signal must rise to open a channel, dB. The interface allows 3–40 |
 | `demod` | | `{}` | object | How its FM, AM and auto channels are demodulated (an auto one's analog receiver). See [Demodulation](#demodulation-demod) |
 | `channels` | | `[]` | array | The channels. See [Channel keys](#channel-keys) |

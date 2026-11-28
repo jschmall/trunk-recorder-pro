@@ -2265,6 +2265,17 @@ export function stop(): void {
 }
 
 /** Release the run's radio `source` while recording (closed, to swap or look at it; the others record on), or resume it. Not saved. */
+/** Stop recording system `shortName` (trunked or conventional), or record it again: its switch, as
+ * Setup's. While recording, the recorder stops or starts it at once and the others record on (a
+ * system off at Start waits for the next one). Its radios stay open. */
+export function setSystemRunning(shortName: string, on: boolean): void {
+  updateConfig((c) => {
+    for (const s of c.systems) if (s.shortName === shortName) s.enabled = on;
+    for (const v of c.conventional) if (v.shortName === shortName) v.enabled = on;
+  });
+  flushConfig();
+}
+
 export function releaseRadio(source: number, release: boolean): void {
   transport.send({ type: release ? "releaseRadio" : "resumeRadio", source });
 }

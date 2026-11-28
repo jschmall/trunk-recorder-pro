@@ -1455,6 +1455,25 @@ impl Trunk {
         }
     }
 
+    /// Stop listening (its system parked): its calls end, its control channel's heads and taps
+    /// are taken off their sources. [`Trunk::start`] opens them again.
+    fn stop(&mut self, radio: &mut Radio, sys: &SystemConfig, call_events: &mut Vec<CallEvent>) {
+        let mut host = self.host(radio, sys);
+        self.calls.end_all(&mut host, call_events);
+        let heads: Vec<(usize, HeadId)> = match std::mem::replace(&mut self.listening, Listening::Off) {
+            Listening::Hunting(h) => vec![(h.source, h.head)],
+            Listening::Watching(carriers) => carriers.iter().map(|c| (c.source, c.head)).collect(),
+            Listening::Off => vec![],
+        };
+        for (src, head) in heads {
+            let mut rx = radio.rx(src);
+            rx.src.chz_mut().remove_head(head);
+            rx.remove_taps(self.site);
+        }
+        self.cc_hz = None;
+        self.cc_offset_hz = None;
+    }
+
     /// Its control channel decoding, for what isn't asked every block
     /// (starting, a new control channel, status, the dashboard's figures):
     /// each block's results come in its [`CcResult`], read by the source's
@@ -1785,6 +1804,8 @@ struct System {
     cfg: SystemConfig,
     aliases: UnitAliases,
     concluded: u64,
+    /// Stopped while the run goes on ([`Engine::stop_system`]): its sites listen to nothing, its calls ended.
+    parked: bool,
 }
 
 /// Everything the engine follows calls with (behind [`Engine`]'s lock).
@@ -1917,7 +1938,7 @@ impl Core {
             t.start(&mut radio, sys, &mut events)?;
             trunks.push(t);
         }
-        let systems = std::mem::take(&mut cfg.systems).into_iter().map(|cfg| System { cfg, aliases: UnitAliases::default(), concluded: 0 }).collect();
+        let systems = std::mem::take(&mut cfg.systems).into_iter().map(|cfg| System { cfg, aliases: UnitAliases::default(), concluded: 0, parked: false }).collect();
         Ok(Core {
             systems,
             radio,
@@ -1934,6 +1955,55 @@ impl Core {
             wall: WallEpoch::new(cfg.epoch_ms_at_zero),
             drop_duplicates: cfg.drop_duplicates,
         })
+    }
+
+    /// Stop system `system` while the others go on: its calls end (and are saved as at a Stop),
+    /// its sites and conventional channels close, and nothing of it opens until [`Core::unpark_system`].
+    /// Its radios stay open: the other systems may use them, and a radio is let go of by releasing it.
+    fn park_system(&mut self, system: u16) -> Result<(), String> {
+        let s = self.systems.get_mut(system as usize).ok_or_else(|| format!("no system {system} in this run"))?;
+        if s.parked {
+            return Ok(());
+        }
+        s.parked = true;
+        for t in self.trunks.iter_mut().filter(|t| t.system == system) {
+            t.stop(&mut self.radio, &self.systems[system as usize].cfg, &mut self.call_events);
+        }
+        self.apply_pending();
+        self.emit_call_events();
+        self.emit_taps();
+        let mut out = std::mem::take(&mut self.conv_out);
+        let heads = self.conv.park(system as usize, self.now_s, &self.call_ids, &|i| &self.systems[i].cfg, &mut out);
+        for (src, head) in heads {
+            if let Some(chz) = self.radio.rx(src).src.front.air_mut() {
+                chz.remove_head(head);
+            }
+        }
+        self.emit_conv(out);
+        Ok(())
+    }
+
+    /// Start parked system `system` again: its sites hunt (or watch) as at the start. Err (it
+    /// stays parked): a site couldn't start.
+    fn unpark_system(&mut self, system: u16) -> Result<(), String> {
+        let s = self.systems.get_mut(system as usize).ok_or_else(|| format!("no system {system} in this run"))?;
+        if !s.parked {
+            return Ok(());
+        }
+        s.parked = false;
+        self.conv.unpark(system as usize);
+        let mut result = Ok(());
+        for t in self.trunks.iter_mut().filter(|t| t.system == system) {
+            t.now_s = t.now_s.max(self.now_s);
+            t.last_good_s = t.now_s;
+            if let Err(e) = t.start(&mut self.radio, &self.systems[system as usize].cfg, &mut self.events) {
+                result = Err(e);
+            }
+        }
+        if result.is_err() {
+            let _ = self.park_system(system);
+        }
+        result
     }
 
     /// The systems' configs, as they are now.
@@ -2204,6 +2274,10 @@ impl Core {
         }
         for c in self.conv.channels() {
             add(c.system as u16, c.calls, 0, c.open);
+        }
+        // A system stopped while the run goes on is still the run's (its card says so).
+        for (i, _) in self.systems.iter().enumerate().filter(|(_, s)| s.parked) {
+            add(i as u16, 0, 0, false);
         }
         out.sort_by_key(|v| v.system);
         out
@@ -2965,6 +3039,21 @@ impl Engine {
     pub fn seed_tune(&self, source: usize, ppm: f64) {
         self.core().seed_tune(source, ppm)
     }
+    /// Stop system `system` (a call's number) while the others go on: its calls end as at the
+    /// end of input, and its control and conventional channels close. Its radios stay open.
+    /// Err: no such system.
+    pub fn stop_system(&self, system: u16) -> Result<(), String> {
+        self.core().park_system(system)
+    }
+    /// Start a system [`Engine::stop_system`] stopped, as it started. Err (it stays stopped): it
+    /// couldn't start (no control channel inside any source), or no such system.
+    pub fn start_system(&self, system: u16) -> Result<(), String> {
+        self.core().unpark_system(system)
+    }
+    /// Whether system `system` is stopped ([`Engine::stop_system`]).
+    pub fn parked(&self, system: u16) -> bool {
+        self.core().systems.get(system as usize).is_some_and(|s| s.parked)
+    }
     /// End of input: release what the receivers still hold and end every call.
     pub fn finish(&self) {
         self.core().finish()
@@ -3204,6 +3293,29 @@ mod tests {
         let secs = c.audio.len() as f64 / 8000.0;
         assert!((2.0..2.7).contains(&secs), "its voice, and little of the quiet: {secs} s");
         assert!((c.call.start_s - 3.0).abs() < 0.4, "it began when the voice did: {}", c.call.start_s);
+    }
+
+    /// A conventional system stopped mid-call: the call ends then, saved, and its channel
+    /// opens on nothing more until it's started again.
+    #[test]
+    fn a_stopped_conventional_system_ends_its_call_and_opens_on_nothing() {
+        let e = on_a_stream(SystemConfig::conventional("feed"), vec![stream_row(7)]);
+        let mut audio = tone(1000.0, -80.0, 3.0);
+        audio.extend(tone(1000.0, -20.0, 2.0));
+        e.push_audio(0, &audio, 1);
+        assert!(concluded(&e.drain_events()).is_empty(), "still up");
+        e.stop_system(0).unwrap();
+        assert!(e.parked(0));
+        assert_eq!(concluded(&e.drain_events()).len(), 1, "the call ended with it");
+        e.push_audio(0, &tone(1000.0, -20.0, 2.0), 1);
+        e.push_audio(0, &tone(1000.0, -80.0, 6.0), 1);
+        assert!(concluded(&e.drain_events()).is_empty(), "nothing opens while it's stopped");
+        e.start_system(0).unwrap();
+        assert!(!e.parked(0));
+        let mut audio = tone(1000.0, -20.0, 2.0);
+        audio.extend(tone(1000.0, -80.0, 6.0));
+        e.push_audio(0, &audio, 1);
+        assert_eq!(concluded(&e.drain_events()).len(), 1, "started again, it records");
     }
 
     /// The quiet floor is the feed's own: a feed quiet at −100 dBFS opens on voice at −88; one
@@ -3532,6 +3644,53 @@ mod tests {
         let ids = CallIds::default();
         let (x, y) = (ids.clone(), ids);
         assert_eq!([x.next(), y.next(), x.next()], [1, 2, 3]);
+    }
+
+    /// Two systems, each on a source of its own: "a" on 851 MHz (source 0), "b" on 770 MHz (source 1).
+    fn two_systems() -> Core {
+        let src = |hz: f64| SourceConfig { center_hz: hz, rate_hz: 2.4e6, auto_tune: false, guard_hz: DEFAULT_GUARD_HZ, audio: false };
+        let site = |cc: f64| SiteConfig { control_channels: vec![cc], ..Default::default() };
+        let cfg = EngineConfig {
+            systems: vec![SystemConfig::trunked("a", vec![site(851.0125e6)]), SystemConfig::trunked("b", vec![site(770.0125e6)])],
+            sources: vec![src(851e6), src(770e6)],
+            ..Default::default()
+        };
+        Core::new(cfg).unwrap()
+    }
+
+    fn grant(e: &mut Core, site: usize, t: f64, tg: u32, f: u64) {
+        handle(e, site, &[Message { kind: MessageType::Grant, time_s: t, talkgroup: tg, freq_hz: f, ..Default::default() }]);
+    }
+
+    /// Stopping a system ends its calls and closes its control channel; the other system goes
+    /// on, and the radios stay open (another system's call on the stopped one's radio included).
+    /// Started again, it hunts as at the start.
+    #[test]
+    fn a_system_stops_and_starts_while_the_other_goes_on() {
+        let mut e = two_systems();
+        grant(&mut e, 0, 0.0, 101, 851_500_000);
+        grant(&mut e, 1, 0.0, 201, 770_500_000);
+        e.emit_call_events();
+        e.drain_events();
+        assert_eq!(e.radio.rx(0).channels.len(), 1);
+        e.park_system(0).unwrap();
+        let ended: Vec<u32> = e.drain_events().into_iter().filter_map(|x| if let Event::CopyEnd(c) = x { Some(c.talkgroup) } else { None }).collect();
+        assert_eq!(ended, [101], "a's call ended, b's goes on");
+        assert!(!e.trunks[0].running() && e.trunks[1].running());
+        {
+            let rx = e.radio.rx(0);
+            assert!(rx.channels.is_empty() && rx.taps.is_empty(), "nothing of a's left on its source");
+        }
+        assert_eq!(e.trunks[1].calls.calls.len(), 1);
+        // The radio stays open: b's call on a's source (pins: any) opens there.
+        assert_eq!(e.radio.source_for(1, 851.5e6), Some(0));
+        grant(&mut e, 1, 1.0, 202, 851_600_000);
+        assert_eq!(e.radio.rx(0).channels.len(), 1, "b records on a's radio");
+        // (Stopping it twice is stopping it once.)
+        e.park_system(0).unwrap();
+        e.unpark_system(0).unwrap();
+        assert!(e.trunks[0].running() && e.trunks[0].control_source() == Some(0));
+        assert!(e.park_system(7).is_err() && e.unpark_system(7).is_err(), "no such system");
     }
 
     /// Three sites grant TG 101: east and west of one system, far of another.

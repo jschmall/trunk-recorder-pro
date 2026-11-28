@@ -10878,6 +10878,10 @@
           ],
           "description": "Its sharing with the community directory; null when it isn't shared."
         },
+        "stopped": {
+          "type": "boolean",
+          "description": "Stopped while recording goes on (its switch, `enabled`, turned off): its calls ended and its channels closed; its radios stay open."
+        },
         "sites": {
           "type": "array",
           "items": {
@@ -11763,6 +11767,40 @@
           "required": [
             "type",
             "source"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "stopSystem"
+            },
+            "system": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "system"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "const": "startSystem"
+            },
+            "system": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "type",
+            "system"
           ],
           "additionalProperties": false
         },

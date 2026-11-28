@@ -529,6 +529,11 @@ impl Stats {
     fn edges(&mut self, engine: &Engine, out: &mut Vec<Output>) {
         let systems = engine.systems();
         let sites: Vec<_> = trunk_core::trunk::sites(&systems).collect();
+        // (A system stopped while recording goes on: losing its sites was asked for, and their state
+        // is forgotten as a released radio's, so locking again once it's started isn't news either.)
+        for &(system, cfg) in sites.iter().filter(|(system, _)| engine.parked(*system as u16)) {
+            self.locked.remove(&systems[system as usize].site_key(cfg).to_string());
+        }
         for y in engine.status().sites {
             let Some(&(system, cfg)) = sites.get(y.site as usize) else { continue };
             let key = systems[system as usize].site_key(cfg);
@@ -667,6 +672,40 @@ mod tests {
         assert!(tick(&mut st, false).is_empty(), "resumed, still locking");
         assert_eq!(tick(&mut st, true), ["controlRegained"], "locked again, as at Start");
         assert_eq!(tick(&mut st, false), ["controlRegained", "controlLost"], "lost after that: news");
+    }
+
+    /// A stopped system's sites raise no controlLost (it was asked for), nor while they lock again
+    /// after it's started; a lock lost after that is news again.
+    #[test]
+    fn a_stopped_systems_sites_raise_no_control_events() {
+        let cfg: Config = serde_json::from_value(json!({
+            "sources": [{ "type": "rtlsdr", "serial": "", "centerHz": 851000000, "rateHz": 2400000, "gainDb": 25, "agc": false, "ppm": 0 }],
+            "systems": [{ "shortName": "a", "sites": [{ "controlChannelsHz": [851012500] }] }]
+        }))
+        .unwrap();
+        let engine = Engine::new(cfg.engine_config(0.0, &Default::default())).unwrap();
+        let key = {
+            let systems = engine.systems();
+            let (system, site) = trunk_core::trunk::sites(&systems).next().unwrap();
+            format!("{}/cc/locked", systems[system as usize].site_key(site).stats_key())
+        };
+        let mut st = Stats::new(&cfg, Shared::new(), |_| 0);
+        let mut t = 0.0;
+        let mut tick = |st: &mut Stats, engine: &Engine, locked: bool| {
+            t += 1.0;
+            st.agg.begin(t);
+            st.agg.gauge(&key, if locked { 1.0 } else { 0.0 });
+            let mut out = Vec::new();
+            st.edges(engine, &mut out);
+            st.shared.recent_events().iter().map(|e| e["kind"].as_str().unwrap_or("").to_string()).collect::<Vec<_>>()
+        };
+        assert!(tick(&mut st, &engine, true).is_empty());
+        engine.stop_system(0).unwrap();
+        assert!(tick(&mut st, &engine, false).is_empty(), "stopped: losing it is no news");
+        engine.start_system(0).unwrap();
+        assert!(tick(&mut st, &engine, false).is_empty(), "started, still locking");
+        assert_eq!(tick(&mut st, &engine, true), ["controlRegained"], "locked again, as at Start");
+        assert_eq!(tick(&mut st, &engine, false), ["controlRegained", "controlLost"], "lost after that: news");
     }
 
     #[test]

@@ -925,6 +925,8 @@ export interface SystemStatus {
   callsConcluded: number;
   /** Its sharing with the community directory; null when it isn't shared. */
   share?: ShareStatus | null;
+  /** Stopped while recording goes on (its switch, `enabled`, turned off): its calls ended and its channels closed; its radios stay open. */
+  stopped?: boolean;
   /** Its sites following their control channels, in order (conventional: none). */
   sites: SiteStatus[];
 }
@@ -2785,6 +2787,10 @@ export type ToRecorder =
   | { type: "tuneStop" }
   /** While recording: close radio `source` (its place in the run, as `status.sources[].index`) so it can be swapped or looked at, the others recording on. Not saved: Stop or the next Start takes it back. Radios only: not a capture file or a stream. */
   | { type: "releaseRadio"; source: number }
+  /** Stop recording system `system` (its short name), the others recording on: its switch (`enabled`) turned off and, while recording, its calls ended and its channels closed at once. Its radios stay open (`releaseRadio` lets one go). */
+  | { type: "stopSystem"; system: string }
+  /** Record system `system` again: its switch turned on and, while recording, started at once when it's part of the recording (else at the next Start: the restart banner says so). */
+  | { type: "startSystem"; system: string }
   /** Open released radio `source` again, at the centre and gain it had. */
   | { type: "resumeRadio"; source: number }
   /** Who is licensed on these frequencies within `radiusM` of (lat, lon): sent to trunkrecorder.pro; answered with licenseResult. */

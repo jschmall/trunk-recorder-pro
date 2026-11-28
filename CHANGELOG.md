@@ -5,6 +5,14 @@ under `## [<version>]` when the tag `v<version>` is pushed).
 
 ## [Unreleased]
 
+- **Stop one system without stopping the others.** Before, a system's **Record** switch turned off while recording
+  only took effect after a Stop and Start, which stops every system. Now, while recording, the switch (Setup's
+  **Record**, or the new **Stop** / **Start** on its dashboard card) acts at once: its calls in progress end and are
+  saved and the other systems keep recording, with no restart. Its card stays, reading **Stopped**. **Start** has
+  it hunt again. Its radios stay open; to free one, release it (0.5.3). A system that was off at Start still waits
+  for the next Start (restart banner). See [Stopping one system](docs/guides/dashboard.md#stopping-one-system).
+  - **API:** `stopSystem` / `startSystem` (by short name) flip the same switch. `status.systems[].stopped`.
+
 ## [0.5.3] — 2026-11-28
 
 - **Release a radio while recording, to swap or look at it.** Before, working on one radio meant **Stop**, which
