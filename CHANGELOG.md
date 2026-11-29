@@ -5,6 +5,47 @@ under `## [<version>]` when the tag `v<version>` is pushed).
 
 ## [Unreleased]
 
+- **Auto squelch, and hiss isn't saved.** A conventional channel opened on noise recorded hiss (a squelch opened by
+  the band, or by a carrier too far off to hear), and two transmitters on one frequency a whistle: near DCA, 11 of
+  14 airband calls at the default squelch, and raising it barely helped, since what opens an AM channel (its
+  carrier's line) and a call's SNR don't line up. Now:
+  - Each analog call is judged as it ends: speech moves its level (10 dB and more; 5 dB and more even weak under
+    hiss), hiss and a whistle hold one. One that held a steady sound isn't saved (`noise` among the calls not
+    saved, and in `callDropped`), unless **Hiss and whistles** (`keepNoiseCalls`) is on or the system is **Data
+    only**. Tones the recorder names (a two-tone page, MDC, DTMF) count as content, and so does one long tone on FM
+    (an alert); on AM it's a whistle.
+  - Each conventional channel, analog or digital, learns its squelch (`autoSquelch`, on by default): from how
+    strong each opening came in and whether it carried speech (digital: decoded anything), it sits where it would
+    let in the fewest empty openings for the fewest real ones lost, a real one lost counting five times. It waits
+    for 3 real openings, weighs the last hour, never goes under the system's **Squelch, dB** nor 30 dB over it,
+    and now and then (at most every 30 s) lets one under it in to check, so aircraft far and near, or a quiet
+    night, bring it back down. The **Decode** page shows each channel's squelch, **auto** when learned; **Auto
+    squelch** in a system's panel turns it off.
+- **Fixed: calls recorded while the recorder was off are found again with a file name format.** Each start looks
+  through the last two days' folders for calls recorded while it was off (a restart, an update), but it looked in
+  the default layout's `<shortName>/<year>/<month>/<day>` only. With a `filenameFormat` (the config's or a
+  system's), the log said "none of the last two days' … folders are there" and those calls stayed out of the call
+  store. Now it looks in the folders the format makes for a day (for each site when it names `{site}`). A format
+  that puts talkgroups or the hour above the day has no one folder for it: those calls are still indexed as they're
+  recorded, but not looked for at a start.
+- **Intel/AMD CPUs with AVX2 take AVX2 copies of a few hot loops, in the same download.** The Airspy's real-to-IQ
+  conversion, the channelizer's 8-bit (RTL-SDR) input, the CQPSK and C4FM receivers' filters and the HackRF's input
+  are also compiled for AVX2 and FMA, used on a CPU that has them (as rustfft already does for its FFTs). They're
+  meant to give the same results, bit for bit, and did in the tests and replays that compare the two. Measured CPU
+  time on a Ryzen 9 9950X: 18 % less for an Airspy's real-to-IQ conversion, 5–9 % less for replaying 8-bit P25
+  captures at 2.4 and 10 MS/s, and about 2 % less for six P25 channels from float I/Q at 10 MS/s. On an Airspy
+  recorder on an Intel Core i5-7260U it made no measurable difference to CPU use. Other CPUs run the portable code as
+  before; `TRUNK_PRO_SIMD=portable` chooses it on any CPU. See
+  [Environment variables](docs/command-line.md#environment-variables).
+- **Fixed: DMR Tier III grants and channel announcements are taken only when they check.** A grant with absolute
+  channel parameters and a C_BCAST channel announcement come as a multi-block message (MBC), whose last block was
+  taken on its BPTC alone: one the BPTC corrected wrongly could send a call to the wrong frequency or teach a wrong
+  channel, and a header could be paired with another message's block. Now the last block's CRC (ETSI TS 102 361-1
+  §7.4) must pass and none of the blocks may be lost (a keyed system, whose CRCs never check, is as before).
+- **Fixed: P25 Phase 2 protected MAC messages aren't read.** A voice channel's MAC PDU with its protected bit set
+  (its contents encrypted, TIA-102.BBAD-A §4.3) was read as if clear: one could start a transmission with a
+  made-up cipher, talker and talkgroup, or name talkers, aliases and positions nobody sent. Now its contents are
+  discarded, as a protected TSBK's already were; its clear header still counts (hangtime still ends a call).
 - **Stop one system without stopping the others.** Before, a system's **Record** switch turned off while recording
   only took effect after a Stop and Start, which stops every system. Now, while recording, the switch (Setup's
   **Record**, or the new **Stop** / **Start** on its dashboard card) acts at once: its calls in progress end and are
